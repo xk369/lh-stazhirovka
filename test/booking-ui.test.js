@@ -5,11 +5,11 @@ import test from 'node:test';
 const projectRoot = new URL('../', import.meta.url);
 
 async function readPublicFile(name) {
-  return readFile(new URL(`public/${name}`, projectRoot), 'utf8');
+  return readFile(new URL(`public/${name}`, projectRoot), 'utf8').then(text => text.replace(/\r\n/g, '\n'));
 }
 
 async function readProjectFile(name) {
-  return readFile(new URL(name, projectRoot), 'utf8');
+  return readFile(new URL(name, projectRoot), 'utf8').then(text => text.replace(/\r\n/g, '\n'));
 }
 
 test('home menu names describe the user action behind every entry', async () => {

@@ -12,6 +12,7 @@ import {
   composeAssignmentOfferResponseMessage,
   composeAssignmentWithdrawalRecruiterMessage,
   composeBookingStageChangedMessage,
+  composeBookingConfirmationMessage,
   composeShiftCancellationMessage,
   composeShiftCapacityChangedMessage,
   shiftCapacityChangeNotificationPlan,
@@ -1249,6 +1250,18 @@ test('formats a clear status-change notification for the trainee', () => {
   assert.match(message, /Этап стажировки изменён/);
   assert.match(message, /Стажировка пройдена/);
   assert.match(message, /Текущий статус:<\/b> Ждем отчет/);
+});
+
+test('formats the booking confirmation notification for the trainee', () => {
+  const message = composeBookingConfirmationMessage({ date: '2026-07-10' });
+
+  assert.match(message, /Ваша запись на стажировку подтверждена/);
+  assert.match(message, /Дата стажировки:<\/b> 10\.07\.2026/);
+  assert.match(message, /рабочую группу/);
+  assert.match(message, /ожидайте/);
+
+  const withoutDate = composeBookingConfirmationMessage(null);
+  assert.doesNotMatch(withoutDate, /Дата стажировки/);
 });
 
 test('cancels a shift and returns only pre-attendance candidates to the queue', () => {

@@ -1083,6 +1083,21 @@ function composeBookingStageChangedMessage(application, previousStatus) {
   ].join('\n');
 }
 
+function composeBookingConfirmationMessage(shift) {
+  const dateText = shift?.date
+    ? `📅 <b>Дата стажировки:</b> ${escapeTelegramHtml(formatRuDate(shift.date))}.`
+    : '';
+
+  return [
+    '<b>🎉 Ваша запись на стажировку подтверждена!</b>',
+    dateText,
+    '',
+    'В ближайшее время вас добавят в <b>рабочую группу</b>. После этого вы получите место проведения, подготовку к смене и дальнейшие инструкции.',
+    '',
+    'Пожалуйста, ожидайте <b>приглашение</b>.'
+  ].filter((line, index) => line || index === 1).join('\n');
+}
+
 async function sendBookingStageChangedToTrainee(application, previousStatus) {
   if (!application?.telegramChatId) {
     return { ok: false, status: 'skipped', skipped: 'telegram_chat_missing' };
@@ -1098,6 +1113,42 @@ async function sendBookingStageChangedToTrainee(application, previousStatus) {
     return { ok: true, status: 'sent', messageId: message.message_id };
   } catch (error) {
     console.error('Booking stage change delivery error:', error);
+    return {
+      ok: false,
+      status: 'failed',
+      error: String(error?.message || 'telegram_delivery_failed').slice(0, 240)
+    };
+  }
+}
+async function sendBookingConfirmationToTrainee(application, shift) {
+  if (config.suppressTraineeNotifications) {
+    return {
+      ok: false,
+      status: 'skipped',
+      skipped: 'trainee_notifications_suppressed'
+    };
+  }
+
+  if (!application?.telegramChatId) {
+    return {
+      ok: false,
+      status: 'skipped',
+      skipped: 'telegram_chat_missing'
+    };
+  }
+
+  try {
+    const message = await sendTelegramMessage({
+      botToken: config.botToken,
+      chatId: application.telegramChatId,
+      text: composeBookingConfirmationMessage(shift),
+      parseMode: 'HTML',
+      disableWebPagePreview: true
+    });
+
+    return { ok: true, status: 'sent', messageId: message.message_id };
+  } catch (error) {
+    console.error('Booking confirmation delivery error:', error);
     return {
       ok: false,
       status: 'failed',
@@ -2533,6 +2584,7 @@ app.get('/api/state', async (request, response, next) => {
 app.post('/api/state', async (request, response, next) => {
   let actor = null;
   let stepBackTransition = null;
+  let confirmationTarget = null;
   let shiftCancellation = null;
   let internshipCancellation = null;
   let capacityChange = null;
@@ -2566,7 +2618,30 @@ app.post('/api/state', async (request, response, next) => {
       const withdrawnShift = withdrawnApplication?.shiftId
         ? currentState.shifts.find(item => String(item.id) === String(withdrawnApplication.shiftId))
         : null;
+      const previousConfirmationApplication =
+        request.body?.action === 'set_application_status' &&
+        normalizeLegacyStatus(request.body?.status) === 'confirmed'
+          ? currentState.applications.find(
+            item => String(item.id) === String(request.body?.applicationId)
+            )
+          : null;
       const nextState = applyBookingCommand(currentState, request.body || {}, actor);
+      if (
+        previousConfirmationApplication &&
+        normalizeLegacyStatus(previousConfirmationApplication.status) !== 'confirmed'
+      ) {
+        const application = nextState.applications.find(
+          item => String(item.id) === String(previousConfirmationApplication.id)
+        );
+
+        const shift = application?.shiftId
+          ? nextState.shifts.find(item => String(item.id) === String(application.shiftId))
+          : null;
+
+        if (application && normalizeLegacyStatus(application.status) === 'confirmed') {
+          confirmationTarget = { application, shift };
+        }
+      }
       if (request.body?.action === 'request_assignment_confirmation') {
         const application = nextState.applications.find(item => String(item.id) === String(request.body?.applicationId));
         const shift = application?.assignmentOffer?.shiftId
@@ -2626,6 +2701,23 @@ app.post('/api/state', async (request, response, next) => {
         stepBackTransition.previousStatus
       )
       : null;
+    const confirmationNotification = confirmationTarget
+  ? await sendBookingConfirmationToTrainee(
+      confirmationTarget.application,
+      confirmationTarget.shift
+    )
+  : null;
+
+    if (confirmationTarget) {
+      console.info(JSON.stringify({
+        event: 'booking_application_confirmed',
+        applicationId: confirmationTarget.application.id,
+        shiftId: confirmationTarget.application.shiftId,
+        recruiterTelegramUserId: actor.telegram.user.id,
+        notificationStatus: confirmationNotification?.status || 'unknown',
+        timestamp: new Date().toISOString()
+      }));
+    }
     if (stepBackTransition) {
       console.info(JSON.stringify({
         event: 'booking_application_stepped_back',
@@ -2746,6 +2838,7 @@ app.post('/api/state', async (request, response, next) => {
       role: actor.role,
       state: bookingStateForActor(cleanState, actor),
       ...(notification ? { notification } : {}),
+      ...(confirmationNotification ? { confirmationNotification } : {}),
       ...(cancellationNotifications ? { cancellationNotifications } : {}),
       ...(capacityNotifications ? { capacityNotifications } : {}),
       ...(assignmentOfferNotification ? { assignmentOfferNotification } : {}),
@@ -3221,6 +3314,7 @@ export {
   composeAssignmentOfferResponseMessage,
   composeAssignmentWithdrawalRecruiterMessage,
   composeBookingStageChangedMessage,
+  composeBookingConfirmationMessage,
   composeMentorTraineeResultMessage,
   composeShiftCancellationMessage,
   composeShiftCapacityChangedMessage,

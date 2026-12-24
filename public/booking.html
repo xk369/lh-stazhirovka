@@ -5805,7 +5805,10 @@ ${managerLine}
     }
 
     async function setStatus(id, status) {
-      await queueBookingCommand("set_application_status", { applicationId: Number(id), status });
+      const result = await queueBookingCommand("set_application_status", {
+        applicationId: Number(id),
+        status
+      });
       const app = state.applications.find(item => String(item.id) === String(id));
       if (!app) return;
       if (status === "confirmed" && app.shiftId) {
@@ -5815,7 +5818,22 @@ ${managerLine}
           draft.memberIds = [];
         }
       }
-      if (status === "confirmed") notifyApplication(app, composeConfirmedMessage(app));
+      if (status === "confirmed") {
+        const delivery = result?.confirmationNotification;
+        const skippedReason = delivery?.skipped || "";
+
+        const message = delivery?.status === "sent"
+          ? "Запись подтверждена. Стажёр уведомлён в Telegram."
+          : delivery?.status === "skipped"
+            ? skippedReason === "telegram_chat_missing"
+              ? "Запись подтверждена, но Telegram стажёра не подключён — сообщение не отправлено."
+              : "Запись подтверждена, но отправка уведомлений отключена настройкой сервера."
+            : delivery?.status === "failed"
+              ? `Запись подтверждена, но Telegram не доставил сообщение${delivery.error ? `: ${delivery.error}` : "."}`
+              : "Запись подтверждена. Статус доставки Telegram не получен.";
+
+        candidateActionMessages.set(String(app.id), message);
+      }
       if (status === "feedback") notifyApplication(app, composeFeedbackRequestedMessage());
       if (status === "passed") notifyApplication(app, composePassedMessage());
       if (status === "failed") notifyApplication(app, composeFailedMessage());
@@ -5967,16 +5985,6 @@ ${managerLine}
         : `Количество мест обновлено: ${seats}.`;
       shiftActionMessages.set(String(shift.id), message);
       render();
-    }
-
-    function composeConfirmedMessage(app) {
-      const shift = state.shifts.find(item => item.id === app.shiftId);
-      return `<b>🎉 Ваша запись на стажировку подтверждена!</b>
-
-${shift ? `📅 <b>Дата стажировки:</b> ${escapeHtml(formatLongDate(shift.date))}.\n` : ""}
-В ближайшее время вас добавят в <b>рабочую группу</b>. После этого вы получите место проведения, подготовку к смене и дальнейшие инструкции.
-
-Пожалуйста, ожидайте <b>приглашение</b>.`;
     }
 
     function composeFeedbackRequestedMessage() {
